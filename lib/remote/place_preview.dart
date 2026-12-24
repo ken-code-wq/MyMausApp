@@ -235,6 +235,7 @@ class _PlacePreviewState extends State<PlacePreview>
                       frame,
                       fit: BoxFit.cover,
                       alignment: Alignment.topCenter,
+                      cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
                       gaplessPlayback: true,
                     )
                   else

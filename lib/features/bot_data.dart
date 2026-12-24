@@ -362,6 +362,8 @@ class _DataRowsPageState extends State<_DataRowsPage> {
                         padding: const EdgeInsets.only(bottom: 12),
                         child: Image.memory(
                           bytes,
+                          cacheWidth: (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context)).round(),
+                          gaplessPlayback: true,
                           semanticLabel: widget.title,
                           errorBuilder: (_, _, _) => Text(
                             tr(

@@ -93,6 +93,7 @@ class _HomePageState extends State<HomePage> {
 
   /// The computer whose last chat a wide screen already tried to reopen.
   Connection? _restoredFor;
+  bool _restoreScheduled = false;
 
   /// Bot cards wiggle and can be dragged into a new order.
   bool _arranging = false;
@@ -554,7 +555,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, feed]),
+    listenable: Listenable.merge([store.stateChanges, feed]),
     builder: (context, _) {
       final state = linkState(store, downSince: _downSince);
       final roster = _roster();
@@ -565,10 +566,12 @@ class _HomePageState extends State<HomePage> {
           final unavailable = state.needsPairing;
           final detail = unavailable ? null : _detail;
           final showHome = wide || detail == null;
-          if (wide && !unavailable && detail == null && store.connected) {
-            WidgetsBinding.instance.addPostFrameCallback(
-              (_) => unawaited(_restoreLastChat()),
-            );
+          if (wide && !unavailable && detail == null && store.connected && !_restoreScheduled && !identical(_restoredFor, store.current)) {
+            _restoreScheduled = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _restoreScheduled = false;
+              if (mounted) unawaited(_restoreLastChat());
+            });
           }
           final arranging = _arrangingNow;
           return PopScope(

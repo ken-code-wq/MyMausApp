@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:image_picker/image_picker.dart';
@@ -48,6 +48,8 @@ class ComposerState extends State<Composer> {
   bool listening = false;
   bool _pastingImage = false;
   Json? _replying;
+  bool _lastEmpty = true;
+  List<String> _lastMentions = const [];
 
   Workspace get store => widget.store;
   Conversation get chat => widget.chat;
@@ -58,11 +60,9 @@ class ComposerState extends State<Composer> {
   void initState() {
     super.initState();
     _replying = _input.replyTo;
+    _lastEmpty = draft.text.trim().isEmpty && attachments.isEmpty;
     _input.addListener(_syncInput);
-    draft.addListener(() {
-      _input.text = draft.text;
-      setState(() {});
-    });
+    draft.addListener(_onDraftChanged);
     focus.addListener(() => setState(() {}));
     unawaited(
       loadQuickReplies().then((value) {
@@ -71,12 +71,31 @@ class ComposerState extends State<Composer> {
     );
   }
 
+  void _onDraftChanged() {
+    final text = draft.text;
+    if (_input.text != text) _input.text = text;
+    final empty = text.trim().isEmpty && attachments.isEmpty;
+    final mentions = focus.hasFocus
+        ? mentionChoices(text, _mentionPool)
+        : const <String>[];
+    if (empty != _lastEmpty || !listEquals(mentions, _lastMentions)) {
+      _lastEmpty = empty;
+      _lastMentions = mentions;
+      setState(() {});
+    }
+  }
+
   void _syncInput() {
-    if (draft.text != _input.text) draft.text = _input.text;
+    final textChanged = draft.text != _input.text;
+    if (textChanged) draft.text = _input.text;
     // Choosing a message to reply to opens the keyboard for the reply.
     final reply = _input.replyTo;
     if (reply != null && !identical(reply, _replying)) focus.requestFocus();
     _replying = reply;
+    _lastEmpty = draft.text.trim().isEmpty && attachments.isEmpty;
+    _lastMentions = focus.hasFocus
+        ? mentionChoices(draft.text, _mentionPool)
+        : const <String>[];
     setState(() {});
   }
 

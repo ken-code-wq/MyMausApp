@@ -132,7 +132,7 @@ class _WidgetAvatar {
 class HomeWidgetSync {
   HomeWidgetSync(this.store, this.feed) {
     if (defaultTargetPlatform != TargetPlatform.android) return;
-    store.addListener(_schedule);
+    store.stateChanges.addListener(_schedule);
     feed.addListener(_schedule);
     _frames = store.frames.listen(_frame, onError: (Object _) {});
     homeWidgetChannel.setMethodCallHandler((call) async {
@@ -626,7 +626,7 @@ class HomeWidgetSync {
 
   void dispose() {
     _disposed = true;
-    store.removeListener(_schedule);
+    store.stateChanges.removeListener(_schedule);
     feed.removeListener(_schedule);
     _update?.cancel();
     _pruneAvatars((_, _) => true);

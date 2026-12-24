@@ -141,6 +141,19 @@ class Workspace extends ChangeNotifier {
   /// Live reply and reasoning text per thread, from runtime frames.
   final streaming = <String, String>{};
   final reasoning = <String, String>{};
+  final _streamingBuffers = <String, StringBuffer>{};
+  final _reasoningBuffers = <String, StringBuffer>{};
+  final _dirtyStreaming = <String>{};
+  final _dirtyReasoning = <String>{};
+  final _stateChanges = _StateSignal();
+  /// Notifies only on non-streaming state changes (skips token deltas and pings).
+  Listenable get stateChanges => _stateChanges;
+  /// Increments when live streaming or reasoning text changes (coalesced).
+  final streamVersion = ValueNotifier<int>(0);
+  static const streamCoalesce = Duration(milliseconds: 48);
+  Timer? _streamNotifyTimer;
+  bool _streamStructural = false;
+  final _encodedRowSizes = Expando<int>('encodedRowSize');
 
   /// Sends the harness is holding off-transcript, per thread: `{queueId, text}`.
   Map<String, List<Json>> queued = {};
@@ -444,8 +457,7 @@ class Workspace extends ChangeNotifier {
     _historyLoaded = false;
     activeLeaf = null;
     _searchMessages = null;
-    streaming.clear();
-    reasoning.clear();
+    _clearAllStreams();
     queued = {};
     instances = null;
     connected = false;
@@ -493,7 +505,7 @@ class Workspace extends ChangeNotifier {
           row['signIn'] != null) {
         continue;
       }
-      final size = utf8.encode(jsonEncode(row)).length;
+      final size = _encodedRowSizes[row] ??= utf8.encode(jsonEncode(row)).length;
       if (size > 32 * 1024) continue;
       bytes += size;
       if (bytes > 44 * 1024) break;
@@ -511,7 +523,7 @@ class Workspace extends ChangeNotifier {
   void _scheduleSnapshot() {
     if (!cacheChats) return;
     _snapshotTimer?.cancel();
-    _snapshotTimer = Timer(const Duration(milliseconds: 500), _writeSnapshot);
+    _snapshotTimer = Timer(const Duration(milliseconds: 2000), _writeSnapshot);
   }
 
   void _writeSnapshot() {
@@ -592,8 +604,7 @@ class Workspace extends ChangeNotifier {
             if (!_isCurrent(api)) return;
             if (needsRefresh) {
               // A snapshot cannot reconstruct deltas from an expired replay.
-              streaming.clear();
-              reasoning.clear();
+              _clearAllStreams();
               _cursor = field(event.data, 'cursor') ?? event.id;
             }
             // On resume, hello's cursor is the end of the replay buffer.
@@ -629,9 +640,16 @@ class Workspace extends ChangeNotifier {
                 throw EncryptedIdentityError(failure.message);
               }
             }
+            final isDelta = _isContentDelta(event.data);
+            final isPing = kind == 'ping';
             _apply(event.data);
             _frames.add(event.data);
             _cursor = event.id ?? _cursor;
+            if (isPing) continue;
+            if (isDelta) {
+              _scheduleStreamFlush();
+              continue;
+            }
           }
           _changed();
         }
@@ -768,12 +786,21 @@ class Workspace extends ChangeNotifier {
           case 'content.delta':
             final delta = field(event, 'delta') ?? '';
             if (delta.isEmpty) return;
-            final target = switch (field(event, 'streamKind')) {
-              'assistant_text' => streaming,
-              'reasoning_text' => reasoning,
-              _ => null,
+            final streamKind = field(event, 'streamKind');
+            final (buffers, dirty, target) = switch (streamKind) {
+              'assistant_text' => (_streamingBuffers, _dirtyStreaming, streaming),
+              'reasoning_text' => (_reasoningBuffers, _dirtyReasoning, reasoning),
+              _ => (null, null, null),
             };
-            target?[thread] = (target[thread] ?? '') + delta;
+            if (buffers == null || dirty == null || target == null) return;
+            final wasEmpty = (target[thread] ?? '').isEmpty && !buffers.containsKey(thread);
+            final buffer = buffers.putIfAbsent(
+              thread,
+              () => StringBuffer(target[thread] ?? ''),
+            );
+            buffer.write(delta);
+            dirty.add(thread);
+            if (wasEmpty) _streamStructural = true;
           case 'turn.completed' || 'turn.failed' || 'turn.aborted':
             _clearStream(thread);
         }
@@ -805,9 +832,74 @@ class Workspace extends ChangeNotifier {
     if (field(value, 'id') case final id?) rows[id] = {...?rows[id], ...value};
   }
 
+  bool _isContentDelta(Json frame) {
+    if (frame['kind'] != 'runtime') return false;
+    final event = object(frame['event']);
+    return field(event, 'type') == 'content.delta';
+  }
+
+  void _scheduleStreamFlush() {
+    if (_disposed) return;
+    _streamNotifyTimer ??= Timer(streamCoalesce, () {
+      _streamNotifyTimer = null;
+      if (_disposed) return;
+      final structural = _streamStructural;
+      _streamStructural = false;
+      if (_flushStreamBuffers()) {
+        streamVersion.value++;
+        if (structural) {
+          _stateChanges.notify();
+        }
+        _trackLinkGrace();
+        notifyListeners();
+      }
+    });
+  }
+
+  bool _flushStreamBuffers() {
+    var changed = false;
+    if (_dirtyStreaming.isNotEmpty) {
+      for (final thread in _dirtyStreaming) {
+        final buffer = _streamingBuffers[thread];
+        if (buffer != null) {
+          streaming[thread] = buffer.toString();
+          changed = true;
+        }
+      }
+      _dirtyStreaming.clear();
+    }
+    if (_dirtyReasoning.isNotEmpty) {
+      for (final thread in _dirtyReasoning) {
+        final buffer = _reasoningBuffers[thread];
+        if (buffer != null) {
+          reasoning[thread] = buffer.toString();
+          changed = true;
+        }
+      }
+      _dirtyReasoning.clear();
+    }
+    return changed;
+  }
+
   void _clearStream(String thread) {
     streaming.remove(thread);
     reasoning.remove(thread);
+    _streamingBuffers.remove(thread);
+    _reasoningBuffers.remove(thread);
+    _dirtyStreaming.remove(thread);
+    _dirtyReasoning.remove(thread);
+  }
+
+  void _clearAllStreams() {
+    _streamNotifyTimer?.cancel();
+    _streamNotifyTimer = null;
+    _streamStructural = false;
+    streaming.clear();
+    reasoning.clear();
+    _streamingBuffers.clear();
+    _reasoningBuffers.clear();
+    _dirtyStreaming.clear();
+    _dirtyReasoning.clear();
   }
 
   /// The bot frame carries the leaf for its current thread.
@@ -877,7 +969,7 @@ class Workspace extends ChangeNotifier {
   void _putMessage(Json row) {
     final id = field(row, 'id');
     if (id == null) return;
-    final index = messages.indexWhere((item) => item['id'] == id);
+    final index = messages.lastIndexWhere((item) => item['id'] == id);
     if (index < 0) {
       messages = [...messages, row];
     } else {
@@ -1656,7 +1748,13 @@ class Workspace extends ChangeNotifier {
 
   void _changed() {
     if (_disposed) return;
+    _streamNotifyTimer?.cancel();
+    _streamNotifyTimer = null;
+    _streamStructural = false;
+    _flushStreamBuffers();
     _trackLinkGrace();
+    streamVersion.value++;
+    _stateChanges.notify();
     notifyListeners();
   }
 
@@ -1706,12 +1804,19 @@ class Workspace extends ChangeNotifier {
     _disposed = true;
     _clearRetry();
     _linkGrace?.cancel();
+    _streamNotifyTimer?.cancel();
     if (_snapshotTimer?.isActive == true) _writeSnapshot();
     _snapshotTimer?.cancel();
     _chatPreloads.clear();
     _api?.close();
     _eventApi?.close();
     unawaited(_frames.close());
+    streamVersion.dispose();
+    _stateChanges.dispose();
     super.dispose();
   }
+}
+
+class _StateSignal extends ChangeNotifier {
+  void notify() => notifyListeners();
 }
