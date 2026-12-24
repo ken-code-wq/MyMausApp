@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:webcrypto/webcrypto.dart';
@@ -30,11 +31,33 @@ class OfflineChats {
     }
   }
 
-  void write(Connection connection, Json snapshot) {
+  static String? _encodeBounded(Json snapshot) {
     final raw = jsonEncode(snapshot);
-    if (utf8.encode(raw).length > 512 * 1024) return;
+    return utf8.encode(raw).length > 512 * 1024 ? null : raw;
+  }
+
+  static bool _isLikelyLarge(Json snapshot) {
+    var items = 0;
+    final threads = snapshot['threads'];
+    if (threads is Map) {
+      for (final value in threads.values) {
+        if (value is Map && value['rows'] is List) {
+          items += (value['rows'] as List).length;
+          if (items >= 40) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void write(Connection connection, Json snapshot) {
+    final large = _isLikelyLarge(snapshot);
+    final encoded = large ? null : _encodeBounded(snapshot);
+    if (!large && encoded == null) return;
     _pending = _pending
         .then((_) async {
+          final raw = encoded ?? await Isolate.run(() => _encodeBounded(snapshot));
+          if (raw == null) return;
           await storage.write(key: await _key(connection), value: raw);
         })
         .catchError((Object _) {});

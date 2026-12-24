@@ -150,13 +150,14 @@ class _TranscriptViewState extends State<TranscriptView>
   (String, String)? _readScope;
   _TranscriptLayout? _readLatest;
   bool _readScheduled = false;
+  bool _wasAtLatest = true;
   StreamSubscription<Json>? _noticeFrames;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    widget.controller.addListener(_scheduleRead);
+    widget.controller.addListener(_onScroll);
     _listenForNotices();
   }
 
@@ -164,8 +165,8 @@ class _TranscriptViewState extends State<TranscriptView>
   void didUpdateWidget(TranscriptView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_scheduleRead);
-      widget.controller.addListener(_scheduleRead);
+      oldWidget.controller.removeListener(_onScroll);
+      widget.controller.addListener(_onScroll);
     }
     if (oldWidget.store != widget.store) {
       unawaited(_noticeFrames?.cancel());
@@ -196,9 +197,26 @@ class _TranscriptViewState extends State<TranscriptView>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    widget.controller.removeListener(_scheduleRead);
+    widget.controller.removeListener(_onScroll);
     unawaited(_noticeFrames?.cancel());
     super.dispose();
+  }
+
+  bool get _hasUnreadQuestions {
+    if (_questionRows.isEmpty) return false;
+    for (final key in _questionRows.keys) {
+      if (!_readQuestions.contains(key)) return true;
+    }
+    return false;
+  }
+
+  void _onScroll() {
+    final atLatest = widget.controller.fromLatest <= 1;
+    final enteredLatest = atLatest && !_wasAtLatest;
+    _wasAtLatest = atLatest;
+    if (enteredLatest || _hasUnreadQuestions) {
+      _scheduleRead();
+    }
   }
 
   void _scheduleRead() {
@@ -317,7 +335,6 @@ class _TranscriptViewState extends State<TranscriptView>
     final live =
         !store.viewingSearch && (waitingForReply || streaming.isNotEmpty);
     final tail = live ? 1 : 0;
-    final reasoning = waitingForReply ? store.reasoning[chat.thread] : null;
     final hasOlder = preview == null && store.transcriptHasOlder;
     if (rows.isEmpty && !live && !hasOlder) return widget.empty;
     final cardSource = (store, chat, store.messages);
@@ -377,9 +394,18 @@ class _TranscriptViewState extends State<TranscriptView>
                     return Padding(
                       key: _tailKey,
                       padding: EdgeInsets.only(bottom: gap),
-                      child: waitingForReply
-                          ? _workingTail(layout, working, reasoning, streaming)
-                          : LiveTail(streaming: streaming),
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: store.streamVersion,
+                        builder: (context, _, _) {
+                          final liveStreaming = store.streaming[chat.thread] ?? '';
+                          final liveReasoning = waitingForReply
+                              ? store.reasoning[chat.thread]
+                              : null;
+                          return waitingForReply
+                              ? _workingTail(layout, working, liveReasoning, liveStreaming)
+                              : LiveTail(streaming: liveStreaming);
+                        },
+                      ),
                     );
                   }
                   return _row(context, layout, cards, anchor + 1 + index, gap);

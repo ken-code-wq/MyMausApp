@@ -514,7 +514,7 @@ class _WiggleState extends State<_Wiggle> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _rock,
-    child: widget.child,
+    child: RepaintBoundary(child: widget.child),
     builder: (context, child) {
       final swing = Curves.easeInOut.transform(_rock.value) * 2 - 1;
       final direction = widget.seed.isEven ? 1 : -1;

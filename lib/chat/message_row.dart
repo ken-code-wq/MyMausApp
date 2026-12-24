@@ -577,11 +577,19 @@ class MessageMarkdown extends StatelessWidget {
   final String text;
   final Color? linkColor;
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = DefaultTextStyle.of(context).style.color;
-    final factor = AppSettings.maybeOf(context)?.chatFontSize.factor ?? 1;
+  static final _builders = <String, MarkdownElementBuilder>{'pre': _CodeBuilder()};
+  static final _styleCache = <Object, MarkdownStyleSheet>{};
+
+  static MarkdownStyleSheet _styleSheet(
+    ThemeData theme,
+    Color? color,
+    Color? linkColor,
+    double factor,
+  ) {
+    final key = (theme, color, linkColor, factor);
+    final cached = _styleCache[key];
+    if (cached != null) return cached;
+    if (_styleCache.length > 24) _styleCache.clear();
     final typography = theme.copyWith(
       textTheme: theme.textTheme.apply(
         bodyColor: color,
@@ -589,23 +597,33 @@ class MessageMarkdown extends StatelessWidget {
         fontSizeFactor: factor,
       ),
     );
+    final sheet = MarkdownStyleSheet.fromTheme(typography).copyWith(
+      p: typography.textTheme.bodyMedium?.copyWith(color: color, height: 1.4),
+      a: TextStyle(
+        color: linkColor ?? theme.colorScheme.primary,
+        decoration: TextDecoration.underline,
+      ),
+      code: TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 13 * factor,
+        color: theme.colorScheme.onSurface,
+        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+      ),
+      codeblockDecoration: const BoxDecoration(),
+    );
+    _styleCache[key] = sheet;
+    return sheet;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = DefaultTextStyle.of(context).style.color;
+    final factor = AppSettings.maybeOf(context)?.chatFontSize.factor ?? 1;
     return MarkdownBody(
       data: text,
-      styleSheet: MarkdownStyleSheet.fromTheme(typography).copyWith(
-        p: typography.textTheme.bodyMedium?.copyWith(color: color, height: 1.4),
-        a: TextStyle(
-          color: linkColor ?? theme.colorScheme.primary,
-          decoration: TextDecoration.underline,
-        ),
-        code: TextStyle(
-          fontFamily: 'monospace',
-          fontSize: 13 * factor,
-          color: theme.colorScheme.onSurface,
-          backgroundColor: theme.colorScheme.surfaceContainerHigh,
-        ),
-        codeblockDecoration: const BoxDecoration(),
-      ),
-      builders: {'pre': _CodeBuilder()},
+      styleSheet: _styleSheet(theme, color, linkColor, factor),
+      builders: _builders,
       imageBuilder: (uri, title, alt) => Text(alt ?? tr('이미지', 'Image')),
       onTapLink: (_, url, _) => openLink(url),
     );
@@ -613,6 +631,8 @@ class MessageMarkdown extends StatelessWidget {
 }
 
 class _CodeBuilder extends MarkdownElementBuilder {
+  static final _trailingNewline = RegExp(r'\n$');
+
   @override
   Widget? visitElementAfterWithContext(
     BuildContext context,
@@ -620,7 +640,7 @@ class _CodeBuilder extends MarkdownElementBuilder {
     TextStyle? preferredStyle,
     TextStyle? parentStyle,
   ) {
-    final code = element.textContent.replaceFirst(RegExp(r'\n$'), '');
+    final code = element.textContent.replaceFirst(_trailingNewline, '');
     return CodeBlock(code: code);
   }
 }
@@ -686,9 +706,10 @@ class LiveTail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = bubbleColors(context, false);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
+    return RepaintBoundary(
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
         constraints: BoxConstraints(maxWidth: bubbleWidth(context)),
         padding: bubblePadding(context),
         decoration: BoxDecoration(
@@ -718,6 +739,7 @@ class LiveTail extends StatelessWidget {
                   ),
                 ],
               ),
+        ),
       ),
     );
   }

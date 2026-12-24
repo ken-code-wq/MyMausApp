@@ -339,7 +339,7 @@ typedef _WorkNotice = ({
 /// Mirrors the roster's active conversations in Android's notification shade.
 class WorkStatusSync {
   WorkStatusSync(this.store, this.feed) {
-    store.addListener(_schedule);
+    store.stateChanges.addListener(_schedule);
     feed.addListener(_schedule);
     _schedule();
   }
@@ -420,7 +420,7 @@ class WorkStatusSync {
 
   void dispose() {
     _timer?.cancel();
-    store.removeListener(_schedule);
+    store.stateChanges.removeListener(_schedule);
     feed.removeListener(_schedule);
     if (_sent?.isNotEmpty == true) unawaited(LiveNotifications.syncWork([]));
   }

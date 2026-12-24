@@ -837,6 +837,8 @@ class _AttachmentViewState extends State<AttachmentView> {
                 child: Image.memory(
                   file.bytes,
                   fit: BoxFit.contain,
+                  cacheHeight: (photoPreviewHeight * MediaQuery.devicePixelRatioOf(context)).round(),
+                  gaplessPlayback: true,
                   semanticLabel: name,
                   errorBuilder: (_, _, _) => Center(
                     child: Text(tr('사진을 표시할 수 없어요.', "Can't show this photo.")),

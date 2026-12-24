@@ -691,7 +691,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: store,
+    listenable: store.stateChanges,
     builder: (context, _) {
       final task = store.taskFor(chat);
       final entry = store.entryFor(chat);
